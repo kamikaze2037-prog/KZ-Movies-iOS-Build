@@ -9,11 +9,13 @@ final class OrientationManager {
     private init() {}
 
     func lockPortrait() {
+        guard mask != .portrait else { return }
         mask = .portrait
         apply(orientation: .portrait)
     }
 
     func unlockForVideo() {
+        guard mask != [.landscapeLeft, .landscapeRight] else { return }
         mask = [.landscapeLeft, .landscapeRight]
         apply(orientation: .landscapeRight)
     }

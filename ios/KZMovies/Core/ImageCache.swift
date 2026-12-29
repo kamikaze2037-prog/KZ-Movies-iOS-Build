@@ -172,7 +172,9 @@ struct CachedCinemaImage: View {
             let loaded = await CinemaImageCache.shared.loadImage(urlString: urlString, maxPixelSize: maxPixelSize)
             if !Task.isCancelled {
                 if let loaded = loaded {
-                    image = loaded
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        image = loaded
+                    }
                 } else {
                     didFail = true
                 }

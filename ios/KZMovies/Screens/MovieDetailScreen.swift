@@ -13,6 +13,8 @@ struct MovieDetailScreen: View {
     @State private var reverseEpisodes = false
     @State private var episodeQuery = ""
     @State private var didSyncHistoryServer = false
+    @State private var favoriteBounce = false
+    @FocusState private var isEpisodeSearchFocused: Bool
 
     private var history: WatchHistoryEntry? {
         appState.historyForMovie(slug: slug)
@@ -36,6 +38,7 @@ struct MovieDetailScreen: View {
                         .font(.system(size: 13))
                         .foregroundColor(CinemaPalette.mutedSlate)
                 }
+                .transition(.opacity)
 
             case .error(let message):
                 EmptyCinemaState(
@@ -45,6 +48,7 @@ struct MovieDetailScreen: View {
                     actionLabel: "Thử lại",
                     onAction: { Task { await loadDetail() } }
                 )
+                .transition(.opacity)
 
             case .success(let movie, let similarMovies, let isLoadingSimilar):
                 ScrollView(showsIndicators: false) {
@@ -80,8 +84,10 @@ struct MovieDetailScreen: View {
                     }
                     .padding(.bottom, 28)
                 }
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
+        .animation(.easeOut(duration: 0.25), value: detailStateKey)
         .navigationBarHidden(false)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -89,15 +95,45 @@ struct MovieDetailScreen: View {
                 if case .success(let movie, _, _) = uiState {
                     Button {
                         appState.toggleFavorite(detail: movie)
+                        triggerHeartBounce()
                     } label: {
                         Image(systemName: isFav ? "heart.fill" : "heart")
                             .foregroundColor(isFav ? accent.primary : CinemaPalette.pureFrost)
+                            .scaleEffect(favoriteBounce ? 1.32 : 1.0)
                     }
                 }
+            }
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Ẩn bàn phím") {
+                    isEpisodeSearchFocused = false
+                    hideKeyboard()
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(accent.primary)
             }
         }
         .task(id: slug) {
             await loadDetail()
+        }
+    }
+
+    private var detailStateKey: Int {
+        switch uiState {
+        case .loading: return 0
+        case .error: return 1
+        case .success: return 2
+        }
+    }
+
+    private func triggerHeartBounce() {
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.5)) {
+            favoriteBounce = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
+                favoriteBounce = false
+            }
         }
     }
 
@@ -209,13 +245,16 @@ struct MovieDetailScreen: View {
                 .background(currentEps.isEmpty ? CinemaPalette.cardHigh : accent.primary)
                 .cornerRadius(12)
             }
+            .buttonStyle(CinemaPressButtonStyle())
             .disabled(currentEps.isEmpty)
 
             Button {
                 appState.toggleFavorite(detail: movie)
+                triggerHeartBounce()
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: isFav ? "heart.fill" : "heart")
+                        .scaleEffect(favoriteBounce ? 1.3 : 1.0)
                     Text(isFav ? "Đã lưu" : "Lưu")
                         .font(.system(size: 13, weight: .semibold))
                 }
@@ -229,6 +268,7 @@ struct MovieDetailScreen: View {
                 )
                 .cornerRadius(12)
             }
+            .buttonStyle(CinemaPressButtonStyle())
         }
     }
 
@@ -278,7 +318,9 @@ struct MovieDetailScreen: View {
                 .lineLimit(expandSynopsis ? nil : 4)
             if content.count > 160 {
                 Button(expandSynopsis ? "Thu gọn" : "Xem thêm") {
-                    expandSynopsis.toggle()
+                    withAnimation(.easeInOut(duration: 0.24)) {
+                        expandSynopsis.toggle()
+                    }
                 }
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(accent.primary)
@@ -304,7 +346,9 @@ struct MovieDetailScreen: View {
                     .foregroundColor(CinemaPalette.pureFrost)
                 Spacer()
                 Button {
-                    reverseEpisodes.toggle()
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                        reverseEpisodes.toggle()
+                    }
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.up.arrow.down")
@@ -322,8 +366,10 @@ struct MovieDetailScreen: View {
                         ForEach(Array(movie.servers.enumerated()), id: \.offset) { idx, srv in
                             let selected = idx == safeServerIdx
                             Button {
-                                selectedServerIndex = idx
-                                didSyncHistoryServer = true
+                                withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                                    selectedServerIndex = idx
+                                    didSyncHistoryServer = true
+                                }
                             } label: {
                                 Text(srv.serverName)
                                     .font(.system(size: 11.5, weight: .semibold))
@@ -333,6 +379,7 @@ struct MovieDetailScreen: View {
                                     .background(selected ? accent.primary : CinemaPalette.elevated)
                                     .cornerRadius(8)
                             }
+                            .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.94))
                         }
                     }
                 }
@@ -341,24 +388,47 @@ struct MovieDetailScreen: View {
             // Quick search episode if > 16 episodes
             if server.episodes.count > 16 {
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12))
-                        .foregroundColor(CinemaPalette.mutedSlate)
-                    TextField("Tìm số tập…", text: $episodeQuery)
-                        .font(.system(size: 12.5))
-                        .foregroundColor(CinemaPalette.pureFrost)
-                    if !episodeQuery.isEmpty {
-                        Button { episodeQuery = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 13))
-                                .foregroundColor(CinemaPalette.mutedSlate)
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 12))
+                            .foregroundColor(isEpisodeSearchFocused ? accent.primary : CinemaPalette.mutedSlate)
+                        TextField("Tìm số tập…", text: $episodeQuery)
+                            .font(.system(size: 12.5))
+                            .foregroundColor(CinemaPalette.pureFrost)
+                            .submitLabel(.search)
+                            .focused($isEpisodeSearchFocused)
+                        if !episodeQuery.isEmpty {
+                            Button { episodeQuery = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(CinemaPalette.mutedSlate)
+                            }
                         }
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(CinemaPalette.elevated)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(isEpisodeSearchFocused ? accent.primary.opacity(0.6) : Color.clear, lineWidth: 1)
+                    )
+                    .cornerRadius(9)
+
+                    if isEpisodeSearchFocused {
+                        Button("Ẩn") {
+                            isEpisodeSearchFocused = false
+                            hideKeyboard()
+                        }
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(accent.primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(accent.primaryContainer)
+                        .cornerRadius(9)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(CinemaPalette.elevated)
-                .cornerRadius(9)
+                .animation(.spring(response: 0.28, dampingFraction: 0.8), value: isEpisodeSearchFocused)
             }
 
             LazyVGrid(columns: gridCols, spacing: 7) {
@@ -366,6 +436,8 @@ struct MovieDetailScreen: View {
                     let isWatchedCurrent = history?.episodeSlug.caseInsensitiveCompare(ep.slug) == .orderedSame
                         || history?.episodeName.caseInsensitiveCompare(ep.name) == .orderedSame
                     Button {
+                        isEpisodeSearchFocused = false
+                        hideKeyboard()
                         let resumeMs = isWatchedCurrent ? (history?.positionMs ?? 0) : 0
                         appState.openPlayer(
                             movie: movie,
@@ -387,6 +459,7 @@ struct MovieDetailScreen: View {
                             )
                             .cornerRadius(8)
                     }
+                    .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.93))
                 }
             }
         }

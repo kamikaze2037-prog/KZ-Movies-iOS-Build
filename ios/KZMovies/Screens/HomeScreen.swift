@@ -6,6 +6,8 @@ struct HomeScreen: View {
 
     @State private var selectedQuickTab = "all"
     @State private var selectedTrendingTab = 0 // 0=Đề xuất, 1=Hôm nay, 2=Tuần, 3=Phim lẻ, 4=Phim bộ
+    @Namespace private var quickTabNS
+    @Namespace private var trendingTabNS
 
     private let quickTabs: [(id: String, label: String)] = [
         ("all", "Tất cả"),
@@ -34,6 +36,7 @@ struct HomeScreen: View {
                         }
                         .padding(.bottom, 24)
                     }
+                    .transition(.opacity)
 
                 case .error(let message):
                     VStack(spacing: 0) {
@@ -48,6 +51,7 @@ struct HomeScreen: View {
                         )
                         Spacer()
                     }
+                    .transition(.opacity)
 
                 case .success(let feed):
                     ScrollView(showsIndicators: false) {
@@ -59,10 +63,12 @@ struct HomeScreen: View {
 
                             if !feed.featured.isEmpty && selectedQuickTab == "all" {
                                 spotlightStrip(movies: feed.featured)
+                                    .transition(.opacity.combined(with: .move(edge: .top)))
                             }
 
                             if !appState.watchHistory.isEmpty && selectedQuickTab == "all" {
                                 continueWatchingSection
+                                    .transition(.opacity)
                             }
 
                             if (!feed.topRecommended.isEmpty || !feed.topToday.isEmpty) &&
@@ -143,15 +149,26 @@ struct HomeScreen: View {
                             }
                         }
                         .padding(.bottom, 22)
+                        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: selectedQuickTab)
                     }
                     .refreshable {
                         appState.refreshHome(isUserPull: true)
                     }
+                    .transition(.opacity)
                 }
             }
+            .animation(.easeInOut(duration: 0.25), value: homeStateKey)
             .navigationBarHidden(true)
         }
         .navigationViewStyle(.stack)
+    }
+
+    private var homeStateKey: Int {
+        switch appState.homeUiState {
+        case .loading: return 0
+        case .error: return 1
+        case .success: return 2
+        }
     }
 
     private var topBar: some View {
@@ -159,11 +176,18 @@ struct HomeScreen: View {
             HStack(spacing: 7) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(accent.primary)
+                        .fill(
+                            LinearGradient(
+                                colors: [accent.primary, accent.deepPrimary],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
                         .frame(width: 28, height: 28)
                     Image(systemName: "play.fill")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundColor(accent.onPrimary)
+                        .offset(x: 1)
                 }
                 Text("KZ MOVIES")
                     .font(.system(size: 17, weight: .black, design: .rounded))
@@ -180,6 +204,8 @@ struct HomeScreen: View {
                     .background(CinemaPalette.elevated)
                     .clipShape(Circle())
             }
+            .buttonStyle(CinemaPressButtonStyle())
+
             Button {
                 appState.refreshHome(isUserPull: true)
             } label: {
@@ -198,6 +224,7 @@ struct HomeScreen: View {
                 .background(CinemaPalette.elevated)
                 .clipShape(Circle())
             }
+            .buttonStyle(CinemaPressButtonStyle())
         }
         .padding(.horizontal, LayoutMetrics.edgePadding)
         .padding(.top, 8)
@@ -209,19 +236,30 @@ struct HomeScreen: View {
                 ForEach(quickTabs, id: \.id) { tab in
                     let selected = selectedQuickTab == tab.id
                     Button {
-                        selectedQuickTab = tab.id
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
+                            selectedQuickTab = tab.id
+                        }
                     } label: {
                         Text(tab.label)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(selected ? accent.onPrimary : CinemaPalette.softSilver)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(selected ? accent.primary : CinemaPalette.elevated)
-                            .overlay(
-                                Capsule().stroke(selected ? Color.clear : CinemaPalette.cardBorder, lineWidth: 0.7)
+                            .background(
+                                ZStack {
+                                    if selected {
+                                        Capsule()
+                                            .fill(accent.primary)
+                                            .matchedGeometryEffect(id: "quickTabPill", in: quickTabNS)
+                                    } else {
+                                        Capsule()
+                                            .fill(CinemaPalette.elevated)
+                                            .overlay(Capsule().stroke(CinemaPalette.cardBorder, lineWidth: 0.7))
+                                    }
+                                }
                             )
-                            .clipShape(Capsule())
                     }
+                    .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.94))
                 }
             }
             .padding(.horizontal, LayoutMetrics.edgePadding)
@@ -297,7 +335,7 @@ struct HomeScreen: View {
                                 .stroke(CinemaPalette.cardBorder, lineWidth: 0.8)
                         )
                     }
-                    .buttonStyle(PlainButtonStyle())
+                    .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.97))
                 }
             }
             .padding(.horizontal, LayoutMetrics.edgePadding)
@@ -317,6 +355,7 @@ struct HomeScreen: View {
                         ContinueWatchingCard(entry: entry, width: 184) {
                             appState.resumeFromHistory(entry)
                         }
+                        .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.96))
                     }
                 }
                 .padding(.horizontal, LayoutMetrics.edgePadding)
@@ -342,20 +381,33 @@ struct HomeScreen: View {
                     ForEach(Array(trendingTabs.enumerated()), id: \.offset) { idx, title in
                         let selected = selectedTrendingTab == idx
                         Button {
-                            selectedTrendingTab = idx
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
+                                selectedTrendingTab = idx
+                            }
                         } label: {
                             Text(title)
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundColor(selected ? accent.onPrimary : CinemaPalette.softSilver)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(selected ? accent.primary : CinemaPalette.surface)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .stroke(selected ? Color.clear : CinemaPalette.cardBorder, lineWidth: 0.7)
+                                .background(
+                                    ZStack {
+                                        if selected {
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(accent.primary)
+                                                .matchedGeometryEffect(id: "trendingTabPill", in: trendingTabNS)
+                                        } else {
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(CinemaPalette.surface)
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                        .stroke(CinemaPalette.cardBorder, lineWidth: 0.7)
+                                                )
+                                        }
+                                    }
                                 )
-                                .cornerRadius(8)
                         }
+                        .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.94))
                     }
                 }
                 .padding(.horizontal, LayoutMetrics.edgePadding)
@@ -368,11 +420,14 @@ struct HomeScreen: View {
                             NavigationLink(destination: MovieDetailScreen(slug: movie.slug)) {
                                 RankedMovieCard(rank: idx + 1, movie: movie, width: 106)
                             }
-                            .buttonStyle(PlainButtonStyle())
+                            .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.955))
                         }
                     }
                     .padding(.horizontal, LayoutMetrics.edgePadding)
+                    .id(selectedTrendingTab)
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
+                .animation(.easeOut(duration: 0.24), value: selectedTrendingTab)
             }
         }
     }
@@ -390,7 +445,7 @@ struct HomeScreen: View {
                         NavigationLink(destination: MovieDetailScreen(slug: movie.slug)) {
                             MoviePosterCard(movie: movie, width: LayoutMetrics.threeColumnPosterWidth)
                         }
-                        .buttonStyle(PlainButtonStyle())
+                        .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.955))
                     }
                 }
                 .padding(.horizontal, LayoutMetrics.edgePadding)

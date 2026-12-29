@@ -198,6 +198,14 @@ struct AccountAuthSheet: View {
                     }
                     .foregroundColor(accent.primary)
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Ẩn bàn phím") {
+                        hideKeyboard()
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(accent.primary)
+                }
             }
         }
         .navigationViewStyle(.stack)
@@ -212,9 +220,11 @@ struct AccountAuthSheet: View {
     private func modeButton(title: String, index: Int) -> some View {
         let selected = modeTab == index
         return Button {
-            modeTab = index
-            localError = nil
-            syncManager.clearMessages()
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                modeTab = index
+                localError = nil
+                syncManager.clearMessages()
+            }
         } label: {
             Text(title)
                 .font(.system(size: 13, weight: .bold))
@@ -224,6 +234,7 @@ struct AccountAuthSheet: View {
                 .background(selected ? accent.primary : Color.clear)
                 .cornerRadius(9)
         }
+        .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.96))
     }
 
     private func authTextField(icon: String, placeholder: String, text: Binding<String>, isSecure: Bool, isEmail: Bool) -> some View {

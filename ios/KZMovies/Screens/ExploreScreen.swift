@@ -5,6 +5,7 @@ struct ExploreScreen: View {
     @Environment(\.cinemaAccent) private var accent
 
     @State private var showFilterSheet = false
+    @FocusState private var isSearchFocused: Bool
 
     private let columns = Array(
         repeating: GridItem(.flexible(), spacing: LayoutMetrics.gridSpacing),
@@ -31,8 +32,10 @@ struct ExploreScreen: View {
 
                     if appState.exploreUiState.query.isEmpty && activeFilterCount == 0 {
                         trendingKeywordsRow
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                     } else if activeFilterCount > 0 && appState.exploreUiState.query.isEmpty {
                         activeFiltersRibbon
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                     }
 
                     ScrollView(showsIndicators: false) {
@@ -40,6 +43,7 @@ struct ExploreScreen: View {
                         if state.isLoading {
                             PosterGridSkeleton(count: 12)
                                 .padding(.top, 4)
+                                .transition(.opacity)
                         } else if let err = state.errorMessage {
                             EmptyCinemaState(
                                 icon: "exclamationmark.triangle",
@@ -55,6 +59,7 @@ struct ExploreScreen: View {
                                 subtitle: "Hãy thử đổi từ khóa hoặc bớt điều kiện lọc.",
                                 actionLabel: "Đặt lại bộ lọc",
                                 onAction: {
+                                    isSearchFocused = false
                                     appState.onExploreQueryChange("")
                                     appState.applyExploreFilters(categorySlug: "phim-moi-cap-nhat", genreSlugs: [], countrySlug: "", year: "")
                                 }
@@ -65,7 +70,7 @@ struct ExploreScreen: View {
                                     NavigationLink(destination: MovieDetailScreen(slug: movie.slug)) {
                                         MoviePosterCard(movie: movie, width: LayoutMetrics.threeColumnPosterWidth)
                                     }
-                                    .buttonStyle(PlainButtonStyle())
+                                    .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.955))
                                     .onAppear {
                                         if movie.slug == state.movies.last?.slug {
                                             appState.loadMoreExplore()
@@ -75,6 +80,7 @@ struct ExploreScreen: View {
                             }
                             .padding(.horizontal, LayoutMetrics.edgePadding)
                             .padding(.top, 4)
+                            .transition(.opacity)
 
                             if state.isLoadingMore {
                                 ProgressView()
@@ -84,9 +90,31 @@ struct ExploreScreen: View {
                         }
                         Spacer().frame(height: 20)
                     }
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 10)
+                            .onChanged { _ in
+                                if isSearchFocused {
+                                    isSearchFocused = false
+                                    hideKeyboard()
+                                }
+                            }
+                    )
                 }
+                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isSearchFocused)
+                .animation(.easeInOut(duration: 0.2), value: appState.exploreUiState.isLoading)
             }
             .navigationBarHidden(true)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Ẩn bàn phím") {
+                        isSearchFocused = false
+                        hideKeyboard()
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(accent.primary)
+                }
+            }
             .sheet(isPresented: $showFilterSheet) {
                 ExploreFilterSheet(
                     initialCategory: appState.exploreUiState.selectedCategory,
@@ -107,19 +135,24 @@ struct ExploreScreen: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(CinemaPalette.mutedSlate)
+                    .foregroundColor(isSearchFocused ? accent.primary : CinemaPalette.mutedSlate)
                 TextField(
                     "Tìm phim, diễn viên, đạo diễn…",
                     text: Binding(
                         get: { appState.exploreUiState.query },
                         set: { appState.onExploreQueryChange($0) }
                     ),
-                    onCommit: { appState.submitExploreSearch() }
+                    onCommit: {
+                        isSearchFocused = false
+                        appState.submitExploreSearch()
+                    }
                 )
                 .font(.system(size: 13.5))
                 .foregroundColor(CinemaPalette.pureFrost)
                 .autocapitalization(.none)
                 .disableAutocorrection(true)
+                .submitLabel(.search)
+                .focused($isSearchFocused)
 
                 if !appState.exploreUiState.query.isEmpty {
                     Button {
@@ -129,6 +162,7 @@ struct ExploreScreen: View {
                             .font(.system(size: 14))
                             .foregroundColor(CinemaPalette.mutedSlate)
                     }
+                    .transition(.scale.combined(with: .opacity))
                 }
             }
             .padding(.horizontal, 11)
@@ -136,40 +170,68 @@ struct ExploreScreen: View {
             .background(CinemaPalette.elevated)
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(CinemaPalette.cardBorder, lineWidth: 0.8)
+                    .stroke(isSearchFocused ? accent.primary.opacity(0.65) : CinemaPalette.cardBorder, lineWidth: isSearchFocused ? 1.2 : 0.8)
             )
             .cornerRadius(12)
 
-            Button {
-                showFilterSheet = true
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text("Lọc")
+            if isSearchFocused {
+                Button {
+                    isSearchFocused = false
+                    hideKeyboard()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Ẩn")
                             .font(.system(size: 12.5, weight: .bold))
                     }
-                    .foregroundColor(activeFilterCount > 0 ? accent.onPrimary : CinemaPalette.pureFrost)
-                    .padding(.horizontal, 11)
+                    .foregroundColor(accent.primary)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 9)
-                    .background(activeFilterCount > 0 ? accent.primary : CinemaPalette.elevated)
+                    .background(accent.primaryContainer)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(activeFilterCount > 0 ? Color.clear : CinemaPalette.cardBorder, lineWidth: 0.8)
+                            .stroke(accent.primary.opacity(0.4), lineWidth: 0.8)
                     )
                     .cornerRadius(12)
+                }
+                .buttonStyle(CinemaPressButtonStyle())
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
+                Button {
+                    showFilterSheet = true
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 14, weight: .semibold))
+                            Text("Lọc")
+                                .font(.system(size: 12.5, weight: .bold))
+                        }
+                        .foregroundColor(activeFilterCount > 0 ? accent.onPrimary : CinemaPalette.pureFrost)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .background(activeFilterCount > 0 ? accent.primary : CinemaPalette.elevated)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(activeFilterCount > 0 ? Color.clear : CinemaPalette.cardBorder, lineWidth: 0.8)
+                        )
+                        .cornerRadius(12)
 
-                    if activeFilterCount > 0 {
-                        Text("\(activeFilterCount)")
-                            .font(.system(size: 9, weight: .black))
-                            .foregroundColor(accent.primary)
-                            .frame(width: 15, height: 15)
-                            .background(CinemaPalette.pureFrost)
-                            .clipShape(Circle())
-                            .offset(x: 4, y: -4)
+                        if activeFilterCount > 0 {
+                            Text("\(activeFilterCount)")
+                                .font(.system(size: 9, weight: .black))
+                                .foregroundColor(accent.primary)
+                                .frame(width: 15, height: 15)
+                                .background(CinemaPalette.pureFrost)
+                                .clipShape(Circle())
+                                .offset(x: 4, y: -4)
+                                .transition(.scale)
+                        }
                     }
                 }
+                .buttonStyle(CinemaPressButtonStyle())
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .padding(.horizontal, LayoutMetrics.edgePadding)
@@ -181,6 +243,8 @@ struct ExploreScreen: View {
             HStack(spacing: 7) {
                 ForEach(MotchillCatalogFilters.trendingKeywords, id: \.self) { kw in
                     Button {
+                        isSearchFocused = false
+                        hideKeyboard()
                         appState.onExploreQueryChange(kw)
                     } label: {
                         HStack(spacing: 4) {
@@ -197,6 +261,7 @@ struct ExploreScreen: View {
                         .overlay(Capsule().stroke(CinemaPalette.cardBorder, lineWidth: 0.7))
                         .clipShape(Capsule())
                     }
+                    .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.94))
                 }
             }
             .padding(.horizontal, LayoutMetrics.edgePadding)
@@ -262,6 +327,7 @@ struct ExploreScreen: View {
             .overlay(Capsule().stroke(accent.primary.opacity(0.45), lineWidth: 0.7))
             .clipShape(Capsule())
         }
+        .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.94))
     }
 }
 
@@ -301,7 +367,7 @@ private struct ExploreFilterSheet: View {
                         filterSection(title: "Danh mục", options: MotchillCatalogFilters.categories) { slug in
                             category == slug
                         } onSelect: { slug in
-                            category = slug
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) { category = slug }
                         }
 
                         VStack(alignment: .leading, spacing: 9) {
@@ -312,12 +378,14 @@ private struct ExploreFilterSheet: View {
                                 ForEach(MotchillCatalogFilters.genres) { opt in
                                     let isSelected = opt.slug.isEmpty ? selectedGenres.isEmpty : selectedGenres.contains(opt.slug)
                                     filterChip(label: opt.label, selected: isSelected) {
-                                        if opt.slug.isEmpty {
-                                            selectedGenres.removeAll()
-                                        } else if selectedGenres.contains(opt.slug) {
-                                            selectedGenres.remove(opt.slug)
-                                        } else {
-                                            selectedGenres.insert(opt.slug)
+                                        withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                                            if opt.slug.isEmpty {
+                                                selectedGenres.removeAll()
+                                            } else if selectedGenres.contains(opt.slug) {
+                                                selectedGenres.remove(opt.slug)
+                                            } else {
+                                                selectedGenres.insert(opt.slug)
+                                            }
                                         }
                                     }
                                 }
@@ -327,13 +395,13 @@ private struct ExploreFilterSheet: View {
                         filterSection(title: "Quốc gia", options: MotchillCatalogFilters.countries) { slug in
                             country == slug
                         } onSelect: { slug in
-                            country = slug
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) { country = slug }
                         }
 
                         filterSection(title: "Năm phát hành", options: MotchillCatalogFilters.years) { slug in
                             year == slug
                         } onSelect: { slug in
-                            year = slug
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) { year = slug }
                         }
                     }
                     .padding(14)
@@ -345,10 +413,12 @@ private struct ExploreFilterSheet: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("Đặt lại") {
-                        category = "phim-moi-cap-nhat"
-                        selectedGenres.removeAll()
-                        country = ""
-                        year = ""
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            category = "phim-moi-cap-nhat"
+                            selectedGenres.removeAll()
+                            country = ""
+                            year = ""
+                        }
                     }
                     .foregroundColor(CinemaPalette.softSilver)
                 }
@@ -401,5 +471,6 @@ private struct ExploreFilterSheet: View {
                 )
                 .cornerRadius(9)
         }
+        .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.94))
     }
 }

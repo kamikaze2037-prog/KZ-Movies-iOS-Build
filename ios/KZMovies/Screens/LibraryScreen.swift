@@ -8,6 +8,7 @@ struct LibraryScreen: View {
     @State private var selectedTab = 0 // 0 = History, 1 = Favorites
     @State private var showClearConfirm = false
     @State private var removeFavoriteMode = false
+    @Namespace private var libraryTabNS
 
     private let gridColumns = Array(
         repeating: GridItem(.flexible(), spacing: LayoutMetrics.gridSpacing),
@@ -62,9 +63,12 @@ struct LibraryScreen: View {
                                     .background(CinemaPalette.elevated)
                                     .cornerRadius(10)
                             }
+                            .buttonStyle(CinemaPressButtonStyle())
                         } else if selectedTab == 1 && !appState.favorites.isEmpty {
                             Button {
-                                removeFavoriteMode.toggle()
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                                    removeFavoriteMode.toggle()
+                                }
                             } label: {
                                 Text(removeFavoriteMode ? "Xong" : "Sửa")
                                     .font(.system(size: 12, weight: .bold))
@@ -74,6 +78,7 @@ struct LibraryScreen: View {
                                     .background(removeFavoriteMode ? accent.primary : CinemaPalette.elevated)
                                     .cornerRadius(10)
                             }
+                            .buttonStyle(CinemaPressButtonStyle())
                         }
                     }
                     .padding(.horizontal, LayoutMetrics.edgePadding)
@@ -81,11 +86,14 @@ struct LibraryScreen: View {
                     ScrollView(showsIndicators: false) {
                         if selectedTab == 0 {
                             historyListContent
+                                .transition(.opacity.combined(with: .move(edge: .leading)))
                         } else {
                             favoritesGridContent
+                                .transition(.opacity.combined(with: .move(edge: .trailing)))
                         }
                         Spacer().frame(height: 22)
                     }
+                    .animation(.easeOut(duration: 0.22), value: selectedTab)
                 }
             }
             .navigationBarHidden(true)
@@ -111,7 +119,9 @@ struct LibraryScreen: View {
     private func segmentTab(title: String, icon: String, index: Int) -> some View {
         let selected = selectedTab == index
         return Button {
-            selectedTab = index
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                selectedTab = index
+            }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: icon)
@@ -123,9 +133,17 @@ struct LibraryScreen: View {
             .foregroundColor(selected ? accent.onPrimary : CinemaPalette.softSilver)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
-            .background(selected ? accent.primary : Color.clear)
-            .cornerRadius(8)
+            .background(
+                ZStack {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(accent.primary)
+                            .matchedGeometryEffect(id: "librarySegmentPill", in: libraryTabNS)
+                    }
+                }
+            )
         }
+        .buttonStyle(CinemaPressButtonStyle(scaleAmount: 0.96))
     }
 
     @ViewBuilder

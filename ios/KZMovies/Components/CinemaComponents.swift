@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SectionHeader: View {
     let title: String
@@ -298,10 +299,11 @@ struct EmptyCinemaState: View {
     }
 }
 
-/// Static lightweight skeleton boxes (no heavy continuous blur animation on A10 Fusion).
+/// Lightweight skeleton grid with gentle GPU opacity pulse (no heavy blur shaders on A10 Fusion).
 struct PosterGridSkeleton: View {
     var count: Int = 9
     private var cardWidth: CGFloat { LayoutMetrics.threeColumnPosterWidth }
+    @State private var isPulsing = false
 
     var body: some View {
         LazyVGrid(
@@ -322,6 +324,30 @@ struct PosterGridSkeleton: View {
                 }
             }
         }
+        .opacity(isPulsing ? 0.55 : 1.0)
         .padding(.horizontal, LayoutMetrics.edgePadding)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
+                isPulsing = true
+            }
+        }
+    }
+}
+
+/// Crisp tactile press animation (scale + slight dim) tuned for 60fps on iPhone 7.
+struct CinemaPressButtonStyle: ButtonStyle {
+    var scaleAmount: CGFloat = 0.955
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scaleAmount : 1.0)
+            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 }

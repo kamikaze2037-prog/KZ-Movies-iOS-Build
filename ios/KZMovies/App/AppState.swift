@@ -57,6 +57,8 @@ final class AppState: ObservableObject {
     private var exploreLoadTask: Task<Void, Never>?
     private var searchDebounceTask: Task<Void, Never>?
     private var hasInitializedExplore = false
+    private var isPlayerTransitioning = false
+    private var lastPlayerDismissedAt: Date = .distantPast
 
     var resolvedAccent: ResolvedAccentPalette {
         KzAccentCatalog.resolve(presetId: settings.accentPresetId, customHex: settings.customAccentHex)
@@ -341,6 +343,12 @@ final class AppState: ObservableObject {
     func openPlayer(movie: MovieDetail, serverIndex: Int, episodeIndex: Int, resumePositionMs: Int64) {
         guard movie.servers.indices.contains(serverIndex),
               movie.servers[serverIndex].episodes.indices.contains(episodeIndex) else { return }
+        guard activePlayerSession == nil,
+              !isPlayerTransitioning,
+              Date().timeIntervalSince(lastPlayerDismissedAt) > 0.35 else {
+            return
+        }
+        isPlayerTransitioning = true
         activePlayerSession = PlayerSession(
             movie: movie,
             serverIndex: serverIndex,
@@ -349,7 +357,12 @@ final class AppState: ObservableObject {
         )
     }
 
+    func markPlayerPresented() {
+        isPlayerTransitioning = false
+    }
+
     func resumeFromHistory(_ entry: WatchHistoryEntry) {
+        guard activePlayerSession == nil, !isPlayerTransitioning else { return }
         Task { [weak self] in
             guard let self = self else { return }
             do {
@@ -385,7 +398,17 @@ final class AppState: ObservableObject {
     }
 
     func closePlayer() {
+        guard activePlayerSession != nil else { return }
+        isPlayerTransitioning = true
         activePlayerSession = nil
+    }
+
+    func didFinishDismissingPlayer() {
+        lastPlayerDismissedAt = Date()
+        isPlayerTransitioning = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.cloudSyncManager.flushPendingSync()
+        }
     }
 
     // MARK: - Settings

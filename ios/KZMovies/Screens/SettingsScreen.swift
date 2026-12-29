@@ -44,6 +44,16 @@ struct SettingsScreen: View {
                 }
             }
             .navigationBarHidden(true)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Ẩn bàn phím") {
+                        hideKeyboard()
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(accent.primary)
+                }
+            }
             .onAppear {
                 domainInput = appState.settings.motchillDomain
                 customHexInput = KzAccentCatalog.toHexString(appState.settings.customAccentHex)

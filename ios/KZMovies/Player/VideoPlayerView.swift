@@ -1,4 +1,5 @@
 import AVFoundation
+import MediaPlayer
 import SwiftUI
 import UIKit
 
@@ -40,7 +41,77 @@ final class PlayerContainerUIView: UIView {
     }
 }
 
-/// Fullscreen landscape 16:9 HLS video player tuned for iPhone 7 (no heavy blur, crisp 60fps overlay).
+/// Hidden `MPVolumeView` bridge to control real iOS hardware volume on vertical right-side swipe.
+final class SystemVolumeBridge {
+    static let shared = SystemVolumeBridge()
+
+    private let volumeView: MPVolumeView
+    private weak var cachedSlider: UISlider?
+
+    private init() {
+        let vv = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+        vv.alpha = 0.001
+        vv.isUserInteractionEnabled = false
+        self.volumeView = vv
+    }
+
+    func attachIfNeeded() {
+        guard volumeView.superview == nil else { return }
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+           let window = scene.windows.first {
+            window.addSubview(volumeView)
+        }
+        locateSlider()
+    }
+
+    func detach() {
+        volumeView.removeFromSuperview()
+    }
+
+    var currentVolume: Float {
+        if let slider = locateSlider() {
+            return slider.value
+        }
+        return AVAudioSession.sharedInstance().outputVolume
+    }
+
+    @discardableResult
+    func setVolume(_ value: Float, fallbackPlayer: AVPlayer?) -> Float {
+        let clamped = min(max(value, 0), 1)
+        if let slider = locateSlider() {
+            slider.setValue(clamped, animated: false)
+            slider.sendActions(for: .valueChanged)
+        } else {
+            fallbackPlayer?.volume = clamped
+        }
+        return clamped
+    }
+
+    private func locateSlider() -> UISlider? {
+        if let cached = cachedSlider { return cached }
+        for sub in volumeView.subviews {
+            if let slider = sub as? UISlider {
+                cachedSlider = slider
+                return slider
+            }
+        }
+        return nil
+    }
+}
+
+private enum PlayerDragMode {
+    case none
+    case seek
+    case brightness
+    case volume
+}
+
+/// Fullscreen landscape 16:9 HLS video player tuned for iPhone 7:
+/// - Full swipe gestures: horizontal seek, left-vertical brightness, right-vertical system volume
+/// - Double-tap left/right to seek ±10s with animated side ripple
+/// - Long-press for temporary 2x speed boost
+/// - Zero buffering/play-pause overlap
+/// - In-overlay animated drawer (no native .sheet in landscape to prevent iOS 15 dismiss loops)
 struct VideoPlayerView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.cinemaAccent) private var accent
@@ -49,142 +120,488 @@ struct VideoPlayerView: View {
     @StateObject private var controller = PlayerController()
     @State private var scrubValue: Double = 0
 
+    // Lifecycle guards to prevent iOS 15 double-start / dismiss oscillation
+    @State private var didStartPlayback = false
+    @State private var isClosing = false
+
+    // Gesture state
+    @State private var dragMode: PlayerDragMode = .none
+    @State private var dragStartValue: Double = 0
+    @State private var gestureSeekTarget: Double = 0
+    @State private var gestureSeekDelta: Double = 0
+    @State private var gestureBrightness: Double = Double(UIScreen.main.brightness)
+    @State private var gestureVolume: Float = 0.5
+    @State private var showBrightnessHud = false
+    @State private var showVolumeHud = false
+    @State private var showSeekHud = false
+    @State private var doubleTapSide: Int = 0 // -1 left, +1 right, 0 none
+    @State private var hudHideTask: Task<Void, Never>?
+    @State private var doubleTapTask: Task<Void, Never>?
+
     init(initialSession: PlayerSession) {
         _session = State(initialValue: initialSession)
     }
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geo in
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-            // Video layer
-            AVPlayerSurfaceView(player: controller.player, aspectMode: controller.aspectMode)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    controller.toggleControls()
+                // Video surface
+                AVPlayerSurfaceView(player: controller.player, aspectMode: controller.aspectMode)
+                    .ignoresSafeArea()
+
+                // Gesture capture layer (behind controls so buttons stay crisp & tappable)
+                gestureLayer(size: geo.size)
+
+                // Resolving state (only when finding HLS URL — hides center buttons completely)
+                if controller.isResolving {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: accent.primary))
+                            .scaleEffect(1.3)
+                        Text("Đang dò nguồn phát HLS…")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.white.opacity(0.9))
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
+                    .background(Color.black.opacity(0.76))
+                    .cornerRadius(14)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 }
-                .onTapGesture(count: 2) {
-                    if !controller.isLocked {
-                        controller.togglePlayPause()
+
+                // Buffering pill when controls are HIDDEN (zero overlap!)
+                if controller.isBuffering && !controller.isResolving && !controller.controlsVisible && controller.errorMessage == nil {
+                    VStack(spacing: 8) {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: accent.primary))
+                            .scaleEffect(1.25)
+                        Text("Đang tải đệm…")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.white.opacity(0.88))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(Color.black.opacity(0.72))
+                    .cornerRadius(12)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+
+                // Double-tap ±10s side indicator
+                if doubleTapSide != 0 {
+                    doubleTapIndicator(isForward: doubleTapSide > 0)
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                        .allowsHitTesting(false)
+                }
+
+                // Error overlay
+                if let errorMsg = controller.errorMessage, !controller.isResolving {
+                    errorOverlay(message: errorMsg)
+                        .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                }
+
+                // Controls Overlay (only after resolving finishes & no error)
+                if controller.controlsVisible && !controller.isResolving && controller.errorMessage == nil {
+                    if controller.isLocked {
+                        lockedOverlay
+                            .transition(.opacity)
+                    } else {
+                        fullControlsOverlay
+                            .transition(.opacity)
                     }
                 }
 
-            // Loading / Resolving spinner
-            if controller.isResolving || controller.isBuffering {
-                VStack(spacing: 10) {
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: accent.primary))
-                        .scaleEffect(1.3)
-                    Text(controller.isResolving ? "Đang dò nguồn phát HLS…" : "Đang tải đệm…")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(.white.opacity(0.88))
+                // Gesture HUD overlays (Seek / Brightness / Volume / 2x Boost / Toast)
+                gestureHudOverlay
+
+                // Lightweight in-overlay drawer for Episodes / Servers / Speed / Sleep Timer
+                if let activeSheet = controller.activeSheet {
+                    inPlayerDrawer(for: activeSheet, size: geo.size)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .zIndex(20)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: controller.controlsVisible)
+            .animation(.easeInOut(duration: 0.18), value: controller.isResolving)
+            .animation(.spring(response: 0.28, dampingFraction: 0.84), value: controller.activeSheet)
+        }
+        .statusBar(hidden: true)
+        .onAppear {
+            guard !didStartPlayback && !isClosing else { return }
+            didStartPlayback = true
+            UIApplication.shared.isIdleTimerDisabled = true
+            SystemVolumeBridge.shared.attachIfNeeded()
+            gestureBrightness = Double(UIScreen.main.brightness)
+            gestureVolume = SystemVolumeBridge.shared.currentVolume
+            OrientationManager.shared.unlockForVideo()
+            appState.markPlayerPresented()
+            setupAndStart()
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            hudHideTask?.cancel()
+            doubleTapTask?.cancel()
+            SystemVolumeBridge.shared.detach()
+            if !isClosing {
+                controller.stopAndCleanup()
+            }
+        }
+    }
+
+    // MARK: - Gesture Layer
+
+    private func gestureLayer(size: CGSize) -> some View {
+        let halfW = max(1, size.width / 2.0)
+
+        return HStack(spacing: 0) {
+            Color.clear
+                .frame(width: halfW, height: size.height)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    guard !controller.isLocked, !controller.isResolving else { return }
+                    controller.seek(bySeconds: -10, showHudToast: false)
+                    triggerDoubleTapVisual(side: -1)
+                }
+                .onTapGesture(count: 1) {
+                    controller.toggleControls()
+                }
+
+            Color.clear
+                .frame(width: halfW, height: size.height)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    guard !controller.isLocked, !controller.isResolving else { return }
+                    controller.seek(bySeconds: 10, showHudToast: false)
+                    triggerDoubleTapVisual(side: 1)
+                }
+                .onTapGesture(count: 1) {
+                    controller.toggleControls()
+                }
+        }
+        .ignoresSafeArea()
+        .gesture(
+            DragGesture(minimumDistance: 12, coordinateSpace: .local)
+                .onChanged { value in
+                    guard !controller.isLocked, !controller.isResolving, controller.activeSheet == nil, controller.errorMessage == nil else {
+                        return
+                    }
+                    handleDragChanged(value, size: size)
+                }
+                .onEnded { value in
+                    handleDragEnded(value)
+                }
+        )
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45)
+                .onEnded { _ in
+                    guard !controller.isLocked, !controller.isResolving, controller.activeSheet == nil, dragMode == .none else {
+                        return
+                    }
+                    controller.setSpeedBoost2x(true)
+                }
+        )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onEnded { _ in
+                    if controller.isSpeedBoosting2x {
+                        controller.setSpeedBoost2x(false)
+                    }
+                }
+        )
+    }
+
+    private func handleDragChanged(_ value: DragGesture.Value, size: CGSize) {
+        let dx = value.translation.width
+        let dy = value.translation.height
+
+        if dragMode == .none {
+            hudHideTask?.cancel()
+            if abs(dx) > abs(dy) && abs(dx) > 10 {
+                dragMode = .seek
+                dragStartValue = controller.currentTimeSec
+                gestureSeekTarget = controller.currentTimeSec
+                gestureSeekDelta = 0
+                showSeekHud = true
+                controller.isSeeking = true
+            } else if abs(dy) > 10 {
+                if value.startLocation.x < size.width * 0.5 {
+                    dragMode = .brightness
+                    dragStartValue = Double(UIScreen.main.brightness)
+                    gestureBrightness = dragStartValue
+                    showBrightnessHud = true
+                } else {
+                    dragMode = .volume
+                    dragStartValue = Double(SystemVolumeBridge.shared.currentVolume)
+                    gestureVolume = Float(dragStartValue)
+                    showVolumeHud = true
+                }
+            }
+        }
+
+        switch dragMode {
+        case .seek:
+            let totalDuration = max(1, controller.durationSec)
+            let rangeSeconds = min(180.0, max(60.0, totalDuration * 0.25))
+            let deltaSec = Double(dx / max(1, size.width)) * rangeSeconds
+            let clamped = max(0, min(totalDuration, dragStartValue + deltaSec))
+            gestureSeekTarget = clamped
+            gestureSeekDelta = clamped - dragStartValue
+
+        case .brightness:
+            let delta = Double(-dy / max(120, size.height * 0.65))
+            let newVal = min(max(dragStartValue + delta, 0.05), 1.0)
+            gestureBrightness = newVal
+            UIScreen.main.brightness = CGFloat(newVal)
+
+        case .volume:
+            let delta = Double(-dy / max(120, size.height * 0.65))
+            let newVal = Float(min(max(dragStartValue + delta, 0.0), 1.0))
+            gestureVolume = SystemVolumeBridge.shared.setVolume(newVal, fallbackPlayer: controller.player)
+
+        case .none:
+            break
+        }
+    }
+
+    private func handleDragEnded(_ value: DragGesture.Value) {
+        if controller.isSpeedBoosting2x {
+            controller.setSpeedBoost2x(false)
+        }
+        if dragMode == .seek {
+            controller.seek(toSeconds: gestureSeekTarget)
+            controller.isSeeking = false
+            controller.scheduleAutoHide()
+        }
+        dragMode = .none
+        hudHideTask?.cancel()
+        hudHideTask = Task {
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) {
+                showSeekHud = false
+                showBrightnessHud = false
+                showVolumeHud = false
+            }
+        }
+    }
+
+    private func triggerDoubleTapVisual(side: Int) {
+        doubleTapTask?.cancel()
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.72)) {
+            doubleTapSide = side
+        }
+        doubleTapTask = Task {
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.18)) {
+                doubleTapSide = 0
+            }
+        }
+    }
+
+    private func doubleTapIndicator(isForward: Bool) -> some View {
+        HStack {
+            if isForward { Spacer() }
+            VStack(spacing: 4) {
+                Image(systemName: isForward ? "goforward.10" : "gobackward.10")
+                    .font(.system(size: 24, weight: .bold))
+                Text(isForward ? "+10 giây" : "-10 giây")
+                    .font(.system(size: 11, weight: .bold))
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .background(Color.black.opacity(0.62))
+            .clipShape(Circle())
+            .padding(.horizontal, 48)
+            if !isForward { Spacer() }
+        }
+    }
+
+    // MARK: - Gesture HUDs
+
+    private var gestureHudOverlay: some View {
+        ZStack {
+            // Seek preview HUD
+            if showSeekHud {
+                VStack(spacing: 6) {
+                    Text(Formatters.durationCompact(seconds: gestureSeekTarget))
+                        .font(.system(size: 20, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white)
+                    let sign = gestureSeekDelta >= 0 ? "+" : "-"
+                    Text("\(sign)\(Formatters.durationCompact(seconds: abs(gestureSeekDelta)))  /  \(Formatters.durationCompact(seconds: controller.durationSec))")
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(accent.primary)
+                    GeometryReader { g in
+                        let frac = controller.durationSec > 0 ? min(max(gestureSeekTarget / controller.durationSec, 0), 1) : 0
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.24))
+                            Capsule().fill(accent.primary)
+                                .frame(width: g.size.width * CGFloat(frac))
+                        }
+                    }
+                    .frame(width: 150, height: 4)
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
-                .background(Color.black.opacity(0.72))
-                .cornerRadius(12)
+                .background(Color.black.opacity(0.82))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.8))
+                .cornerRadius(14)
+                .allowsHitTesting(false)
+                .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
 
-            // Error overlay
-            if let errorMsg = controller.errorMessage, !controller.isResolving {
-                VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 28))
-                        .foregroundColor(CinemaPalette.errorRed)
-                    Text(errorMsg)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(.white.opacity(0.92))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(4)
-                    HStack(spacing: 10) {
-                        Button {
-                            reloadCurrentEpisode()
-                        } label: {
-                            Label("Thử lại", systemImage: "arrow.clockwise")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(accent.onPrimary)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(accent.primary)
-                                .cornerRadius(10)
-                        }
-                        if session.movie.servers.count > 1 {
-                            Button {
-                                controller.activeSheet = .servers
-                            } label: {
-                                Label("Đổi Server", systemImage: "server.rack")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(Color.white.opacity(0.16))
-                                    .cornerRadius(10)
-                            }
-                        }
-                        Button {
-                            dismissPlayer()
-                        } label: {
-                            Text("Đóng")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.85))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(Color.white.opacity(0.12))
-                                .cornerRadius(10)
-                        }
-                    }
-                }
-                .padding(20)
-                .frame(maxWidth: 420)
-                .background(CinemaPalette.surface.opacity(0.96))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(CinemaPalette.glassStroke, lineWidth: 1)
+            // Brightness HUD
+            if showBrightnessHud {
+                meterHud(
+                    icon: gestureBrightness > 0.5 ? "sun.max.fill" : "sun.min.fill",
+                    label: "\(Int((gestureBrightness * 100).rounded()))%",
+                    fraction: gestureBrightness
                 )
-                .cornerRadius(16)
-                .padding(.horizontal, 24)
+            }
+
+            // Volume HUD
+            if showVolumeHud {
+                meterHud(
+                    icon: gestureVolume <= 0.01 ? "speaker.slash.fill" : (gestureVolume > 0.55 ? "speaker.wave.3.fill" : "speaker.wave.1.fill"),
+                    label: "\(Int((gestureVolume * 100).rounded()))%",
+                    fraction: Double(gestureVolume)
+                )
+            }
+
+            // 2x speed boost pill
+            if controller.isSpeedBoosting2x {
+                VStack {
+                    HStack(spacing: 5) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("Tua nhanh 2x")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                    .foregroundColor(accent.onPrimary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(accent.primary)
+                    .clipShape(Capsule())
+                    .padding(.top, 18)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             // Status toast
-            if let toast = controller.statusToast {
+            if let toast = controller.statusToast, !controller.isSpeedBoosting2x {
                 VStack {
                     Text(toast)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(.white)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(Color.black.opacity(0.78))
+                        .background(Color.black.opacity(0.80))
                         .cornerRadius(10)
                         .padding(.top, 56)
                     Spacer()
                 }
                 .allowsHitTesting(false)
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
+        }
+        .animation(.easeOut(duration: 0.16), value: showSeekHud)
+        .animation(.easeOut(duration: 0.16), value: showBrightnessHud)
+        .animation(.easeOut(duration: 0.16), value: showVolumeHud)
+        .animation(.spring(response: 0.24, dampingFraction: 0.78), value: controller.isSpeedBoosting2x)
+    }
 
-            // Controls Overlay
-            if controller.controlsVisible && controller.errorMessage == nil {
-                if controller.isLocked {
-                    lockedOverlay
-                } else {
-                    fullControlsOverlay
+    private func meterHud(icon: String, label: String, fraction: Double) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(accent.primary)
+                .frame(width: 22)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.24))
+                    Capsule().fill(accent.primary)
+                        .frame(width: g.size.width * CGFloat(min(max(fraction, 0), 1)))
+                }
+            }
+            .frame(width: 110, height: 5)
+            Text(label)
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .foregroundColor(.white)
+                .frame(width: 40, alignment: .trailing)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color.black.opacity(0.82))
+        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
+        .clipShape(Capsule())
+        .allowsHitTesting(false)
+        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+    }
+
+    // MARK: - Error / Locked / Controls
+
+    private func errorOverlay(message: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 28))
+                .foregroundColor(CinemaPalette.errorRed)
+            Text(message)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.white.opacity(0.92))
+                .multilineTextAlignment(.center)
+                .lineLimit(4)
+            HStack(spacing: 10) {
+                Button {
+                    reloadCurrentEpisode()
+                } label: {
+                    Label("Thử lại", systemImage: "arrow.clockwise")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(accent.onPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(accent.primary)
+                        .cornerRadius(10)
+                }
+                if session.movie.servers.count > 1 {
+                    Button {
+                        controller.activeSheet = .servers
+                    } label: {
+                        Label("Đổi Server", systemImage: "server.rack")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.16))
+                            .cornerRadius(10)
+                    }
+                }
+                Button {
+                    dismissPlayer()
+                } label: {
+                    Text("Đóng")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.85))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.12))
+                        .cornerRadius(10)
                 }
             }
         }
-        .statusBar(hidden: true)
-        .sheet(item: $controller.activeSheet) { sheet in
-            playerSheetContent(for: sheet)
-        }
-        .onAppear {
-            UIApplication.shared.isIdleTimerDisabled = true
-            OrientationManager.shared.unlockForVideo()
-            setupAndStart()
-        }
-        .onDisappear {
-            UIApplication.shared.isIdleTimerDisabled = false
-            controller.stopAndCleanup()
-            OrientationManager.shared.lockPortrait()
-        }
+        .padding(20)
+        .frame(maxWidth: 420)
+        .background(CinemaPalette.surface.opacity(0.96))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(CinemaPalette.glassStroke, lineWidth: 1)
+        )
+        .cornerRadius(16)
+        .padding(.horizontal, 24)
     }
 
     private var lockedOverlay: some View {
@@ -214,17 +631,16 @@ struct VideoPlayerView: View {
 
     private var fullControlsOverlay: some View {
         ZStack {
-            // Simple gradient scrims instead of expensive blur
             VStack(spacing: 0) {
                 LinearGradient(
                     colors: [Color.black.opacity(0.78), Color.clear],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 84)
+                .frame(height: 82)
                 Spacer()
                 LinearGradient(
-                    colors: [Color.clear, Color.black.opacity(0.84)],
+                    colors: [Color.clear, Color.black.opacity(0.86)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -296,39 +712,65 @@ struct VideoPlayerView: View {
 
                 Spacer()
 
-                // Center Transport Controls
-                HStack(spacing: 34) {
-                    Button {
-                        controller.seek(bySeconds: -10)
-                    } label: {
-                        Image(systemName: "gobackward.10")
-                            .font(.system(size: 26, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(width: 48, height: 48)
-                            .background(Color.black.opacity(0.45))
-                            .clipShape(Circle())
+                // Center Transport Controls (spinner replaces Play/Pause icon INSIDE button — zero overlap!)
+                VStack(spacing: 10) {
+                    HStack(spacing: 34) {
+                        Button {
+                            controller.seek(bySeconds: -10)
+                        } label: {
+                            Image(systemName: "gobackward.10")
+                                .font(.system(size: 26, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 48, height: 48)
+                                .background(Color.black.opacity(0.45))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(CinemaPressButtonStyle())
+
+                        Button {
+                            controller.togglePlayPause()
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(accent.primary)
+                                    .frame(width: 64, height: 64)
+                                if controller.isBuffering {
+                                    ProgressView()
+                                        .progressViewStyle(CircularProgressViewStyle(tint: accent.onPrimary))
+                                        .scaleEffect(1.15)
+                                } else {
+                                    Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                                        .font(.system(size: 28, weight: .bold))
+                                        .foregroundColor(accent.onPrimary)
+                                        .offset(x: controller.isPlaying ? 0 : 2)
+                                }
+                            }
+                        }
+                        .buttonStyle(CinemaPressButtonStyle())
+
+                        Button {
+                            controller.seek(bySeconds: 10)
+                        } label: {
+                            Image(systemName: "goforward.10")
+                                .font(.system(size: 26, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 48, height: 48)
+                                .background(Color.black.opacity(0.45))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(CinemaPressButtonStyle())
                     }
 
-                    Button {
-                        controller.togglePlayPause()
-                    } label: {
-                        Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 30, weight: .bold))
-                            .foregroundColor(accent.onPrimary)
-                            .frame(width: 62, height: 62)
-                            .background(accent.primary)
-                            .clipShape(Circle())
-                    }
-
-                    Button {
-                        controller.seek(bySeconds: 10)
-                    } label: {
-                        Image(systemName: "goforward.10")
-                            .font(.system(size: 26, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(width: 48, height: 48)
-                            .background(Color.black.opacity(0.45))
-                            .clipShape(Circle())
+                    // Compact buffering label positioned BELOW center row (never overlapping!)
+                    if controller.isBuffering {
+                        Text("Đang tải đệm…")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.9))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.65))
+                            .clipShape(Capsule())
+                            .transition(.opacity)
                     }
                 }
 
@@ -424,38 +866,67 @@ struct VideoPlayerView: View {
             .background(highlight ? accent.primary : Color.white.opacity(0.14))
             .cornerRadius(10)
         }
+        .buttonStyle(CinemaPressButtonStyle())
     }
 
-    @ViewBuilder
-    private func playerSheetContent(for sheet: PlayerSheetType) -> some View {
-        NavigationView {
-            ZStack {
-                CinemaPalette.black.ignoresSafeArea()
-                switch sheet {
-                case .episodes:
-                    episodePickerView
-                case .servers:
-                    serverPickerView
-                case .speed:
-                    speedPickerView
-                case .sleepTimer:
-                    sleepTimerPickerView
+    // MARK: - In-Overlay Drawer (replaces native .sheet for rock-solid landscape UX)
+
+    private func inPlayerDrawer(for sheet: PlayerSheetType, size: CGSize) -> some View {
+        let drawerWidth = min(320, max(240, size.width * 0.44))
+        return ZStack(alignment: .trailing) {
+            Color.black.opacity(0.5)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    controller.activeSheet = nil
+                    controller.scheduleAutoHide()
                 }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationTitle(sheetTitle(sheet))
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Xong") {
+
+            VStack(spacing: 0) {
+                HStack {
+                    Text(sheetTitle(sheet))
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(.white)
+                    Spacer()
+                    Button {
                         controller.activeSheet = nil
                         controller.scheduleAutoHide()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 20))
+                            .foregroundColor(CinemaPalette.softSilver)
                     }
-                    .foregroundColor(accent.primary)
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(CinemaPalette.surface)
+
+                Divider().background(CinemaPalette.cardBorder)
+
+                Group {
+                    switch sheet {
+                    case .episodes:
+                        episodePickerView
+                    case .servers:
+                        serverPickerView
+                    case .speed:
+                        speedPickerView
+                    case .sleepTimer:
+                        sleepTimerPickerView
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(CinemaPalette.black.opacity(0.96))
             }
+            .frame(width: drawerWidth)
+            .frame(maxHeight: .infinity)
+            .overlay(
+                Rectangle()
+                    .fill(CinemaPalette.cardBorder)
+                    .frame(width: 1),
+                alignment: .leading
+            )
+            .ignoresSafeArea(edges: .vertical)
         }
-        .navigationViewStyle(.stack)
-        .preferredColorScheme(.dark)
     }
 
     private func sheetTitle(_ sheet: PlayerSheetType) -> String {
@@ -470,7 +941,7 @@ struct VideoPlayerView: View {
     private var episodePickerView: some View {
         ScrollView {
             let episodes = session.currentServer?.episodes ?? []
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
                 ForEach(Array(episodes.enumerated()), id: \.offset) { idx, ep in
                     let isSelected = idx == session.episodeIndex
                     Button {
@@ -478,23 +949,23 @@ struct VideoPlayerView: View {
                         playEpisode(at: idx, resumeMs: 0)
                     } label: {
                         Text(ep.name)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .foregroundColor(isSelected ? accent.onPrimary : .white)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
+                            .padding(.vertical, 9)
                             .background(isSelected ? accent.primary : CinemaPalette.elevated)
                             .cornerRadius(8)
                     }
                 }
             }
-            .padding(14)
+            .padding(12)
         }
     }
 
     private var serverPickerView: some View {
         ScrollView {
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 ForEach(Array(session.movie.servers.enumerated()), id: \.offset) { idx, server in
                     let isSelected = idx == session.serverIndex
                     Button {
@@ -506,10 +977,10 @@ struct VideoPlayerView: View {
                                 .foregroundColor(isSelected ? accent.primary : CinemaPalette.softSilver)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(server.serverName)
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.system(size: 13.5, weight: .semibold))
                                     .foregroundColor(.white)
                                 Text("\(server.episodes.count) tập")
-                                    .font(.system(size: 12))
+                                    .font(.system(size: 11))
                                     .foregroundColor(CinemaPalette.mutedSlate)
                             }
                             Spacer()
@@ -518,23 +989,23 @@ struct VideoPlayerView: View {
                                     .foregroundColor(accent.primary)
                             }
                         }
-                        .padding(14)
+                        .padding(12)
                         .background(isSelected ? accent.primaryContainer : CinemaPalette.elevated)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
                                 .stroke(isSelected ? accent.primary.opacity(0.6) : CinemaPalette.cardBorder, lineWidth: 1)
                         )
-                        .cornerRadius(12)
+                        .cornerRadius(11)
                     }
                 }
             }
-            .padding(14)
+            .padding(12)
         }
     }
 
     private var speedPickerView: some View {
         ScrollView {
-            VStack(spacing: 8) {
+            VStack(spacing: 7) {
                 ForEach(playbackSpeedOptions, id: \.self) { speed in
                     let selected = abs(controller.playbackSpeed - speed) < 0.01
                     Button {
@@ -543,11 +1014,11 @@ struct VideoPlayerView: View {
                     } label: {
                         HStack {
                             Text(String(format: "%.2gx", speed))
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundColor(.white)
                             if abs(speed - 1.0) < 0.01 {
                                 Text("Chuẩn")
-                                    .font(.system(size: 12))
+                                    .font(.system(size: 11.5))
                                     .foregroundColor(CinemaPalette.mutedSlate)
                             }
                             Spacer()
@@ -556,19 +1027,19 @@ struct VideoPlayerView: View {
                                     .foregroundColor(accent.primary)
                             }
                         }
-                        .padding(14)
+                        .padding(12)
                         .background(selected ? accent.primaryContainer : CinemaPalette.elevated)
-                        .cornerRadius(12)
+                        .cornerRadius(11)
                     }
                 }
             }
-            .padding(14)
+            .padding(12)
         }
     }
 
     private var sleepTimerPickerView: some View {
         ScrollView {
-            VStack(spacing: 8) {
+            VStack(spacing: 7) {
                 ForEach(SleepTimerOption.allCases) { option in
                     let selected = controller.sleepTimerOption == option
                     Button {
@@ -577,7 +1048,7 @@ struct VideoPlayerView: View {
                     } label: {
                         HStack {
                             Text(option.rawValue)
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundColor(.white)
                             Spacer()
                             if selected {
@@ -585,13 +1056,13 @@ struct VideoPlayerView: View {
                                     .foregroundColor(accent.primary)
                             }
                         }
-                        .padding(14)
+                        .padding(12)
                         .background(selected ? accent.primaryContainer : CinemaPalette.elevated)
-                        .cornerRadius(12)
+                        .cornerRadius(11)
                     }
                 }
             }
-            .padding(14)
+            .padding(12)
         }
     }
 
@@ -615,9 +1086,6 @@ struct VideoPlayerView: View {
                     controller.showToast("Chuyển sang tập tiếp theo…")
                     playEpisode(at: session.episodeIndex + 1, resumeMs: 0)
                 }
-            },
-            onFlushSync: {
-                appState.cloudSyncManager.flushPendingSync()
             }
         )
         reloadCurrentEpisode()
@@ -632,7 +1100,7 @@ struct VideoPlayerView: View {
     }
 
     private func playEpisode(at index: Int, resumeMs: Int64) {
-        controller.saveProgress(force: false)
+        controller.saveProgress()
         session.episodeIndex = index
         session.resumePositionMs = resumeMs
         reloadCurrentEpisode()
@@ -656,8 +1124,11 @@ struct VideoPlayerView: View {
     }
 
     private func dismissPlayer() {
+        guard !isClosing else { return }
+        isClosing = true
+        UIApplication.shared.isIdleTimerDisabled = false
         controller.stopAndCleanup()
-        OrientationManager.shared.lockPortrait()
+        // Orientation resets cleanly inside fullScreenCover's onDismiss callback in KZMoviesApp
         appState.closePlayer()
     }
 }
