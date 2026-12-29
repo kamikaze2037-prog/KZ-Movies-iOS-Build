@@ -64,10 +64,13 @@ targets:
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/Frameworks"
-    scheme:
-      configVariants:
-        - Debug
-        - Release
-      build:
-        targets:
-          KZMovies: all
+
+schemes:
+  KZMovies:
+    build:
+      targets:
+        KZMovies: all
+    run:
+      config: Debug
+    archive:
+      config: Release
