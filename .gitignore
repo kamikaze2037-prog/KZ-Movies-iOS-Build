@@ -1,0 +1,4 @@
+ios/KZMovies.xcodeproj
+ios/build
+ios/Config/Secrets.xcconfig
+.DS_Store

@@ -1,0 +1,171 @@
+name: Build iOS IPA (TrollStore)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ios-ipa.yml'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Tên phiên bản tùy chọn (VD: 1.0.0 — để trống tự tăng theo run_number)'
+        required: false
+        default: ''
+      build_number:
+        description: 'Build number tùy chọn (để trống = run_number)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned IPA (iOS 15.0 • arm64 • TrollStore)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & SDK version
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Compute Version
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          if [ -n "$INPUT_BUILD_NUMBER" ]; then
+            BUILD_NUMBER="$INPUT_BUILD_NUMBER"
+          else
+            BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
+          fi
+
+          if [ -n "$INPUT_VERSION_NAME" ]; then
+            VERSION_NAME="$INPUT_VERSION_NAME"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF#refs/tags/v}"
+          else
+            VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          fi
+
+          echo "IOS_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "IOS_BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "Resolved iOS build version: v${VERSION_NAME} (build=${BUILD_NUMBER})"
+
+      - name: Generate ios/Config/Secrets.xcconfig from GitHub Secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          mkdir -p ios/Config
+          # Escape `://` as `:/$()/` because .xcconfig treats `//` as a comment delimiter
+          ESCAPED_URL=$(printf '%s' "$SUPABASE_URL" | sed 's|://|:/$()/|g')
+          {
+            echo "// Generated automatically by GitHub Actions"
+            echo "SUPABASE_URL = ${ESCAPED_URL}"
+            echo "SUPABASE_ANON_KEY = ${SUPABASE_ANON_KEY}"
+          } > ios/Config/Secrets.xcconfig
+
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_ANON_KEY" ]; then
+            echo "Supabase secrets injected into Secrets.xcconfig (values masked)."
+          else
+            echo "::warning::SUPABASE_URL or SUPABASE_ANON_KEY secret is empty; user can enter them manually inside app Settings."
+          fi
+
+      - name: Generate Xcode Project with XcodeGen
+        working-directory: ios
+        run: xcodegen generate --spec project.yml
+
+      - name: Build Unsigned Release .app (iOS 15.0 arm64)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project KZMovies.xcodeproj \
+            -scheme KZMovies \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            MARKETING_VERSION="${IOS_VERSION_NAME}" \
+            CURRENT_PROJECT_VERSION="${IOS_BUILD_NUMBER}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package Unsigned IPA for TrollStore
+        working-directory: ios
+        run: |
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "::error::Built .app bundle not found!"
+            exit 1
+          fi
+
+          # Verify key Info.plist entries
+          echo "=== Verifying Info.plist ==="
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP_PATH/Info.plist"
+
+          rm -rf build/Payload build/*.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+
+          # Strip any stray signature folder so TrollStore installs cleanly as unsigned IPA
+          rm -rf "build/Payload/$(basename "$APP_PATH")/_CodeSignature"
+
+          IPA_NAME="KZ-Movies-v${IOS_VERSION_NAME}-unsigned-trollstore.ipa"
+          (
+            cd build
+            zip -qry "$IPA_NAME" Payload
+            cp "$IPA_NAME" "KZ-Movies-unsigned-trollstore.ipa"
+          )
+
+          IPA_SIZE=$(du -h "build/$IPA_NAME" | cut -f1)
+          ls -lh build/*.ipa
+
+          {
+            echo "### KZ Movies iOS Release Build (TrollStore)"
+            echo "- **Version**: \`v${IOS_VERSION_NAME}\` (\`build=${IOS_BUILD_NUMBER}\`)"
+            echo "- **Target**: \`iOS 15.0+\` (\`arm64\` — iPhone 7 / iOS 15.8.x ready)"
+            echo "- **IPA File**: \`${IPA_NAME}\` (\`${IPA_SIZE}\`)"
+            echo "- **Signing**: Unsigned (tối ưu cài trực tiếp qua **TrollStore**)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KZ-Movies-v${{ env.IOS_VERSION_NAME }}-iOS-TrollStore-IPA
+          path: ios/build/KZ-Movies-v${{ env.IOS_VERSION_NAME }}-unsigned-trollstore.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ios/build/KZ-Movies-v${{ env.IOS_VERSION_NAME }}-unsigned-trollstore.ipa
+            ios/build/KZ-Movies-unsigned-trollstore.ipa
+          generate_release_notes: true

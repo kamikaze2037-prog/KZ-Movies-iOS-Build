@@ -1,0 +1,9 @@
+// Base build settings for KZ Movies iOS
+// Do NOT put real secrets in this file.
+// Create ios/Config/Secrets.xcconfig (gitignored) or let GitHub Actions generate it from repository secrets.
+// Note: In .xcconfig files, `//` starts a comment, so write https:/$()/your-project.supabase.co
+
+SUPABASE_URL =
+SUPABASE_ANON_KEY =
+
+#include? "Secrets.xcconfig"
