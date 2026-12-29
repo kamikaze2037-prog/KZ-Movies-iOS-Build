@@ -1,0 +1,38 @@
+name: Publish IPA Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Actions run ID containing the built IPA artifact'
+        required: true
+      tag:
+        description: 'Release tag name (e.g. v1.0.4)'
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download IPA artifact from successful build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          mkdir -p dist
+          gh run download "$RUN_ID" -D dist
+          ls -lhR dist
+      - name: Upload IPA to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: "KZ Movies iOS ${{ inputs.tag }} (TrollStore Unsigned IPA)"
+          body: |
+            Bản iOS native (SwiftUI thuần) tối ưu cho **iPhone 7** (`iOS 15.0+`, `arm64`, 2GB RAM).
+            Tải trực tiếp file `.ipa` bên dưới về iPhone và mở bằng **TrollStore → Install**.
+          files: dist/**/*.ipa
