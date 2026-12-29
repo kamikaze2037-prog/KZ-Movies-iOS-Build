@@ -453,7 +453,7 @@ final class MovieRepository {
             referer: defaultReferer,
             origin: defaultOrigin,
             useRefererHeader: false,
-            geoBlocked: detectedGeoBlockHost != null,
+            geoBlocked: detectedGeoBlockHost != nil,
             diagnosticMessage: diagnostic,
             sourceOrigin: .motchillDirect
         )

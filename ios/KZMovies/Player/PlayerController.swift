@@ -423,13 +423,4 @@ final class PlayerController: ObservableObject {
         player.pause()
         player.replaceCurrentItem(with: nil)
     }
-
-    deinit {
-        if let token = timeObserverToken {
-            player.removeTimeObserver(token)
-        }
-        if let endObserver = endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-        }
-    }
 }
