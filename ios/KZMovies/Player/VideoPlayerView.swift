@@ -150,9 +150,11 @@ struct VideoPlayerView: View {
                 // Video surface
                 AVPlayerSurfaceView(player: controller.player, aspectMode: controller.aspectMode)
                     .ignoresSafeArea()
+                    .zIndex(0)
 
-                // Gesture capture layer (behind controls so buttons stay crisp & tappable)
+                // Gesture capture layer (strictly behind controls — touches on HUD buttons never reach here)
                 gestureLayer(size: geo.size)
+                    .zIndex(1)
 
                 // Resolving state (only when finding HLS URL — hides center buttons completely)
                 if controller.isResolving {
@@ -168,7 +170,9 @@ struct VideoPlayerView: View {
                     .padding(.vertical, 14)
                     .background(Color.black.opacity(0.76))
                     .cornerRadius(14)
+                    .allowsHitTesting(false)
                     .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                    .zIndex(2)
                 }
 
                 // Buffering pill when controls are HIDDEN (zero overlap!)
@@ -187,6 +191,7 @@ struct VideoPlayerView: View {
                     .cornerRadius(12)
                     .allowsHitTesting(false)
                     .transition(.opacity)
+                    .zIndex(2)
                 }
 
                 // Double-tap ±10s side indicator
@@ -194,27 +199,33 @@ struct VideoPlayerView: View {
                     doubleTapIndicator(isForward: doubleTapSide > 0)
                         .transition(.opacity.combined(with: .scale(scale: 0.85)))
                         .allowsHitTesting(false)
+                        .zIndex(3)
                 }
 
                 // Error overlay
                 if let errorMsg = controller.errorMessage, !controller.isResolving {
                     errorOverlay(message: errorMsg)
                         .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                        .zIndex(5)
                 }
 
-                // Controls Overlay (only after resolving finishes & no error)
+                // Controls Overlay (strictly above gestureLayer so every button/slider/pill is crisp & tappable)
                 if controller.controlsVisible && !controller.isResolving && controller.errorMessage == nil {
                     if controller.isLocked {
                         lockedOverlay
                             .transition(.opacity)
+                            .zIndex(5)
                     } else {
                         fullControlsOverlay
                             .transition(.opacity)
+                            .zIndex(5)
                     }
                 }
 
                 // Gesture HUD overlays (Seek / Brightness / Volume / 2x Boost / Toast)
                 gestureHudOverlay
+                    .allowsHitTesting(false)
+                    .zIndex(8)
 
                 // Lightweight in-overlay drawer for Episodes / Servers / Speed / Sleep Timer
                 if let activeSheet = controller.activeSheet {
@@ -280,34 +291,33 @@ struct VideoPlayerView: View {
                     controller.toggleControls()
                 }
         }
-        .ignoresSafeArea()
+        .contentShape(Rectangle())
+        .onLongPressGesture(
+            minimumDuration: 0.42,
+            maximumDistance: 18,
+            pressing: { isPressing in
+                if !isPressing && controller.isSpeedBoosting2x {
+                    controller.setSpeedBoost2x(false)
+                }
+            },
+            perform: {
+                guard !controller.isLocked, !controller.isResolving,
+                      controller.activeSheet == nil, controller.errorMessage == nil,
+                      dragMode == .none else { return }
+                controller.setSpeedBoost2x(true)
+            }
+        )
         .gesture(
-            DragGesture(minimumDistance: 12, coordinateSpace: .local)
+            DragGesture(minimumDistance: 14, coordinateSpace: .local)
                 .onChanged { value in
-                    guard !controller.isLocked, !controller.isResolving, controller.activeSheet == nil, controller.errorMessage == nil else {
+                    guard !controller.isLocked, !controller.isResolving,
+                          controller.activeSheet == nil, controller.errorMessage == nil else {
                         return
                     }
                     handleDragChanged(value, size: size)
                 }
                 .onEnded { value in
                     handleDragEnded(value)
-                }
-        )
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.45)
-                .onEnded { _ in
-                    guard !controller.isLocked, !controller.isResolving, controller.activeSheet == nil, dragMode == .none else {
-                        return
-                    }
-                    controller.setSpeedBoost2x(true)
-                }
-        )
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onEnded { _ in
-                    if controller.isSpeedBoosting2x {
-                        controller.setSpeedBoost2x(false)
-                    }
                 }
         )
     }
@@ -658,10 +668,12 @@ struct VideoPlayerView: View {
                         Image(systemName: "chevron.backward")
                             .font(.system(size: 17, weight: .bold))
                             .foregroundColor(.white)
-                            .frame(width: 36, height: 36)
-                            .background(Color.black.opacity(0.5))
+                            .frame(width: 40, height: 40)
+                            .background(Color.black.opacity(0.55))
                             .clipShape(Circle())
+                            .contentShape(Circle())
                     }
+                    .buttonStyle(CinemaPressButtonStyle())
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text(session.movie.name)
@@ -689,90 +701,101 @@ struct VideoPlayerView: View {
                         controller.toggleLock()
                     } label: {
                         Image(systemName: "lock.fill")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.white)
-                            .frame(width: 34, height: 34)
-                            .background(Color.black.opacity(0.5))
+                            .frame(width: 38, height: 38)
+                            .background(Color.black.opacity(0.55))
                             .clipShape(Circle())
+                            .contentShape(Circle())
                     }
+                    .buttonStyle(CinemaPressButtonStyle())
 
                     Button {
                         OrientationManager.shared.toggleLandscape()
                     } label: {
                         Image(systemName: "rotate.right")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.white)
-                            .frame(width: 34, height: 34)
-                            .background(Color.black.opacity(0.5))
+                            .frame(width: 38, height: 38)
+                            .background(Color.black.opacity(0.55))
                             .clipShape(Circle())
+                            .contentShape(Circle())
                     }
+                    .buttonStyle(CinemaPressButtonStyle())
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
 
                 Spacer()
 
-                // Center Transport Controls (spinner replaces Play/Pause icon INSIDE button — zero overlap!)
-                VStack(spacing: 10) {
-                    HStack(spacing: 34) {
-                        Button {
-                            controller.seek(bySeconds: -10)
-                        } label: {
-                            Image(systemName: "gobackward.10")
-                                .font(.system(size: 26, weight: .semibold))
-                                .foregroundColor(.white)
-                                .frame(width: 48, height: 48)
-                                .background(Color.black.opacity(0.45))
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(CinemaPressButtonStyle())
+                // Center Transport Controls — fixed layout height so Play/Pause NEVER shifts when buffering!
+                HStack(spacing: 34) {
+                    Button {
+                        controller.seek(bySeconds: -10)
+                    } label: {
+                        Image(systemName: "gobackward.10")
+                            .font(.system(size: 26, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 50, height: 50)
+                            .background(Color.black.opacity(0.48))
+                            .clipShape(Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(CinemaPressButtonStyle())
 
-                        Button {
-                            controller.togglePlayPause()
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .fill(accent.primary)
-                                    .frame(width: 64, height: 64)
-                                if controller.isBuffering {
-                                    ProgressView()
-                                        .progressViewStyle(CircularProgressViewStyle(tint: accent.onPrimary))
-                                        .scaleEffect(1.15)
-                                } else {
-                                    Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                                        .font(.system(size: 28, weight: .bold))
-                                        .foregroundColor(accent.onPrimary)
-                                        .offset(x: controller.isPlaying ? 0 : 2)
-                                }
+                    Button {
+                        controller.togglePlayPause()
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(accent.primary)
+                                .frame(width: 64, height: 64)
+                            if controller.isBuffering {
+                                ProgressView()
+                                    .progressViewStyle(CircularProgressViewStyle(tint: accent.onPrimary))
+                                    .scaleEffect(1.15)
+                            } else {
+                                Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 28, weight: .bold))
+                                    .foregroundColor(accent.onPrimary)
+                                    .offset(x: controller.isPlaying ? 0 : 2)
                             }
                         }
-                        .buttonStyle(CinemaPressButtonStyle())
-
-                        Button {
-                            controller.seek(bySeconds: 10)
-                        } label: {
-                            Image(systemName: "goforward.10")
-                                .font(.system(size: 26, weight: .semibold))
-                                .foregroundColor(.white)
-                                .frame(width: 48, height: 48)
-                                .background(Color.black.opacity(0.45))
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(CinemaPressButtonStyle())
+                        .contentShape(Circle())
                     }
+                    .buttonStyle(CinemaPressButtonStyle())
 
-                    // Compact buffering label positioned BELOW center row (never overlapping!)
-                    if controller.isBuffering {
-                        Text("Đang tải đệm…")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.9))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.65))
-                            .clipShape(Capsule())
-                            .transition(.opacity)
+                    Button {
+                        controller.seek(bySeconds: 10)
+                    } label: {
+                        Image(systemName: "goforward.10")
+                            .font(.system(size: 26, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 50, height: 50)
+                            .background(Color.black.opacity(0.48))
+                            .clipShape(Circle())
+                            .contentShape(Circle())
                     }
+                    .buttonStyle(CinemaPressButtonStyle())
                 }
+                .overlay(
+                    // Floating label BELOW center row — takes 0 layout height so Play/Pause stays dead-center!
+                    Group {
+                        if controller.isBuffering {
+                            Text("Đang tải đệm…")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.92))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color.black.opacity(0.72))
+                                .clipShape(Capsule())
+                                .transition(.opacity)
+                        }
+                    }
+                    .offset(y: 54)
+                    .allowsHitTesting(false),
+                    alignment: .center
+                )
 
                 Spacer()
 
@@ -865,6 +888,7 @@ struct VideoPlayerView: View {
             .padding(.vertical, 6)
             .background(highlight ? accent.primary : Color.white.opacity(0.14))
             .cornerRadius(10)
+            .contentShape(Rectangle())
         }
         .buttonStyle(CinemaPressButtonStyle())
     }
