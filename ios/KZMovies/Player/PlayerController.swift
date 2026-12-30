@@ -396,6 +396,21 @@ final class PlayerController: ObservableObject {
         }
     }
 
+    func openSheet(_ sheet: PlayerSheetType) {
+        autoHideTask?.cancel()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            controlsVisible = true
+            activeSheet = sheet
+        }
+    }
+
+    func closeSheet() {
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+            activeSheet = nil
+        }
+        scheduleAutoHide()
+    }
+
     func toggleControls() {
         withAnimation(.easeInOut(duration: 0.2)) {
             controlsVisible.toggle()

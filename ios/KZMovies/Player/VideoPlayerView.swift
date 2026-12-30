@@ -152,8 +152,10 @@ struct VideoPlayerView: View {
                     .ignoresSafeArea()
                     .zIndex(0)
 
-                // Gesture capture layer (strictly behind controls — touches on HUD buttons never reach here)
+                // Gesture capture layer (strictly behind controls, and leaves top/bottom bars untouched when visible)
                 gestureLayer(size: geo.size)
+                    .padding(.top, (controller.controlsVisible && !controller.isLocked && !controller.isResolving && controller.errorMessage == nil) ? 60 : 0)
+                    .padding(.bottom, (controller.controlsVisible && !controller.isLocked && !controller.isResolving && controller.errorMessage == nil) ? 104 : 0)
                     .zIndex(1)
 
                 // Resolving state (only when finding HLS URL — hides center buttons completely)
@@ -264,11 +266,9 @@ struct VideoPlayerView: View {
     // MARK: - Gesture Layer
 
     private func gestureLayer(size: CGSize) -> some View {
-        let halfW = max(1, size.width / 2.0)
-
         return HStack(spacing: 0) {
             Color.clear
-                .frame(width: halfW, height: size.height)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
                     guard !controller.isLocked, !controller.isResolving else { return }
@@ -280,7 +280,7 @@ struct VideoPlayerView: View {
                 }
 
             Color.clear
-                .frame(width: halfW, height: size.height)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
                     guard !controller.isLocked, !controller.isResolving else { return }
@@ -831,66 +831,98 @@ struct VideoPlayerView: View {
                             .frame(minWidth: 44, alignment: .trailing)
                     }
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            playerPill(icon: "forward.end.fill", label: "Bỏ qua Intro +\(appState.settings.skipIntroSeconds)s") {
-                                controller.skipIntro(seconds: appState.settings.skipIntroSeconds)
-                            }
+                    HStack(spacing: 6) {
+                        playerPill(icon: "forward.end.fill", label: "Intro +\(appState.settings.skipIntroSeconds)s") {
+                            controller.skipIntro(seconds: appState.settings.skipIntroSeconds)
+                        }
 
-                            if session.hasNextEpisode {
-                                playerPill(icon: "chevron.right.to.line", label: "Tập tiếp", highlight: true) {
-                                    playEpisode(at: session.episodeIndex + 1, resumeMs: 0)
-                                }
-                            }
-
-                            playerPill(icon: "list.bullet", label: "Tập phim") {
-                                controller.activeSheet = .episodes
-                            }
-
-                            playerPill(icon: "server.rack", label: "Server") {
-                                controller.activeSheet = .servers
-                            }
-
-                            playerPill(icon: "speedometer", label: String(format: "%.2gx", controller.playbackSpeed)) {
-                                controller.activeSheet = .speed
-                            }
-
-                            playerPill(icon: "aspectratio", label: controller.aspectMode.rawValue) {
-                                controller.cycleAspectMode()
-                            }
-
-                            playerPill(
-                                icon: "moon.zzz",
-                                label: controller.sleepRemainingSec.map { "\($0 / 60 + 1)p" } ?? controller.sleepTimerOption.rawValue
-                            ) {
-                                controller.activeSheet = .sleepTimer
+                        if session.hasNextEpisode {
+                            playerPill(icon: "chevron.right.to.line", label: "Tập tiếp", highlight: true) {
+                                playEpisode(at: session.episodeIndex + 1, resumeMs: 0)
                             }
                         }
+
+                        playerPill(icon: "list.bullet", label: "Tập phim") {
+                            controller.openSheet(.episodes)
+                        }
+
+                        playerPill(icon: "server.rack", label: "Server") {
+                            controller.openSheet(.servers)
+                        }
+
+                        playerPill(icon: "speedometer", label: String(format: "%.2gx", controller.playbackSpeed)) {
+                            controller.openSheet(.speed)
+                        }
+
+                        playerPill(icon: "aspectratio", label: shortAspectLabel(controller.aspectMode)) {
+                            controller.cycleAspectMode()
+                        }
+
+                        playerPill(
+                            icon: "moon.zzz",
+                            label: controller.sleepRemainingSec.map { "\($0 / 60 + 1)p" } ?? shortSleepLabel(controller.sleepTimerOption)
+                        ) {
+                            controller.openSheet(.sleepTimer)
+                        }
+
+                        Spacer(minLength: 0)
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 12)
+                .padding(.top, 4)
+                .padding(.bottom, 16)
+                .background(
+                    Color.black.opacity(0.001)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            controller.scheduleAutoHide()
+                        }
+                )
             }
+        }
+    }
+
+    private func shortAspectLabel(_ mode: AspectRatioMode) -> String {
+        switch mode {
+        case .fit: return "Vừa"
+        case .zoom: return "Đầy"
+        case .fill: return "Giãn"
+        }
+    }
+
+    private func shortSleepLabel(_ option: SleepTimerOption) -> String {
+        switch option {
+        case .off: return "Hẹn giờ"
+        case .min15: return "15p"
+        case .min30: return "30p"
+        case .min45: return "45p"
+        case .min60: return "60p"
+        case .endOfEpisode: return "Hết tập"
         }
     }
 
     private func playerPill(icon: String, label: String, highlight: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: icon)
                     .font(.system(size: 11, weight: .semibold))
                 Text(label)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .foregroundColor(highlight ? accent.onPrimary : .white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(highlight ? accent.primary : Color.white.opacity(0.14))
+            .padding(.horizontal, 9)
+            .frame(minHeight: 36)
+            .background(highlight ? accent.primary : Color.white.opacity(0.16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(highlight ? Color.clear : Color.white.opacity(0.14), lineWidth: 0.7)
+            )
             .cornerRadius(10)
             .contentShape(Rectangle())
         }
-        .buttonStyle(CinemaPressButtonStyle())
+        .buttonStyle(PlainButtonStyle())
     }
 
     // MARK: - In-Overlay Drawer (replaces native .sheet for rock-solid landscape UX)
