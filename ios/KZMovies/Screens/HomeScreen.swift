@@ -24,9 +24,7 @@ struct HomeScreen: View {
 
     var body: some View {
         NavigationView {
-            ZStack {
-                CinemaPalette.black.ignoresSafeArea()
-
+            Group {
                 switch appState.homeUiState {
                 case .loading:
                     ScrollView(showsIndicators: false) {
@@ -34,7 +32,7 @@ struct HomeScreen: View {
                             topBar
                             PosterGridSkeleton(count: 9)
                         }
-                        .padding(.bottom, 24)
+                        .padding(.bottom, 12)
                     }
                     .transition(.opacity)
 
@@ -148,7 +146,7 @@ struct HomeScreen: View {
                                 )
                             }
                         }
-                        .padding(.bottom, 22)
+                        .padding(.bottom, 12)
                         .animation(.spring(response: 0.34, dampingFraction: 0.84), value: selectedQuickTab)
                     }
                     .refreshable {
@@ -157,6 +155,8 @@ struct HomeScreen: View {
                     .transition(.opacity)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CinemaPalette.black.ignoresSafeArea())
             .animation(.easeInOut(duration: 0.25), value: homeStateKey)
             .navigationBarHidden(true)
         }

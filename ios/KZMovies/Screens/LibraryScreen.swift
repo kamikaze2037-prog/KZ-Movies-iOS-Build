@@ -17,11 +17,8 @@ struct LibraryScreen: View {
 
     var body: some View {
         NavigationView {
-            ZStack {
-                CinemaPalette.black.ignoresSafeArea()
-
-                VStack(spacing: 10) {
-                    // Header
+            VStack(spacing: 10) {
+                // Header
                     HStack {
                         Text("Thư viện")
                             .font(.system(size: 22, weight: .bold))
@@ -91,11 +88,12 @@ struct LibraryScreen: View {
                             favoritesGridContent
                                 .transition(.opacity.combined(with: .move(edge: .trailing)))
                         }
-                        Spacer().frame(height: 22)
+                        Spacer().frame(height: 10)
                     }
                     .animation(.easeOut(duration: 0.22), value: selectedTab)
-                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CinemaPalette.black.ignoresSafeArea())
             .navigationBarHidden(true)
             .confirmationDialog(
                 "Xóa toàn bộ lịch sử xem?",

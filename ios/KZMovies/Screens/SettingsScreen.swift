@@ -18,31 +18,28 @@ struct SettingsScreen: View {
 
     var body: some View {
         NavigationView {
-            ZStack {
-                CinemaPalette.black.ignoresSafeArea()
-
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Cài đặt KZ Movies")
-                                .font(.system(size: 22, weight: .bold))
-                                .foregroundColor(CinemaPalette.pureFrost)
-                            Text("Đồng bộ Supabase, màu giao diện, nguồn phim và trình phát")
-                                .font(.system(size: 12))
-                                .foregroundColor(CinemaPalette.mutedSlate)
-                        }
-                        .padding(.top, 8)
-
-                        accountSyncCard
-                        accentColorCard
-                        apiSourceCard
-                        playerSettingsCard
-                        storageAndInfoCard
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Cài đặt KZ Movies")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundColor(CinemaPalette.pureFrost)
+                        Text("Đồng bộ Supabase, màu giao diện, nguồn phim và trình phát")
+                            .font(.system(size: 12))
+                            .foregroundColor(CinemaPalette.mutedSlate)
                     }
-                    .padding(.horizontal, LayoutMetrics.edgePadding)
-                    .padding(.bottom, 26)
+                    .padding(.top, 8)
+
+                    accountSyncCard
+                    accentColorCard
+                    apiSourceCard
+                    playerSettingsCard
+                    storageAndInfoCard
                 }
+                .padding(.horizontal, LayoutMetrics.edgePadding)
+                .padding(.bottom, 14)
             }
+            .background(CinemaPalette.black.ignoresSafeArea())
             .navigationBarHidden(true)
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {

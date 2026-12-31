@@ -1,14 +1,9 @@
 import SwiftUI
-import UIKit
 
 @main
 struct KZMoviesApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var appState = AppState()
-
-    init() {
-        Self.configureAppearance()
-    }
 
     var body: some Scene {
         WindowGroup {
@@ -18,29 +13,6 @@ struct KZMoviesApp: App {
                 .preferredColorScheme(.dark)
                 .accentColor(appState.resolvedAccent.primary)
         }
-    }
-
-    /// Configures opaque dark UITabBar and UINavigationBar for iOS 15.
-    /// Avoids translucent blur lag on iPhone 7 A10 Fusion.
-    private static func configureAppearance() {
-        let tabAppearance = UITabBarAppearance()
-        tabAppearance.configureWithOpaqueBackground()
-        tabAppearance.backgroundColor = UIColor(hex: 0x0B0D14)
-        tabAppearance.shadowColor = UIColor(white: 1.0, alpha: 0.08)
-        UITabBar.appearance().standardAppearance = tabAppearance
-        if #available(iOS 15.0, *) {
-            UITabBar.appearance().scrollEdgeAppearance = tabAppearance
-        }
-
-        let navAppearance = UINavigationBarAppearance()
-        navAppearance.configureWithOpaqueBackground()
-        navAppearance.backgroundColor = UIColor(hex: 0x07080C)
-        navAppearance.titleTextAttributes = [.foregroundColor: UIColor.white]
-        navAppearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
-        navAppearance.shadowColor = .clear
-        UINavigationBar.appearance().standardAppearance = navAppearance
-        UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
-        UINavigationBar.appearance().compactAppearance = navAppearance
     }
 }
 

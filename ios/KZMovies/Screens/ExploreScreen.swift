@@ -24,11 +24,8 @@ struct ExploreScreen: View {
 
     var body: some View {
         NavigationView {
-            ZStack {
-                CinemaPalette.black.ignoresSafeArea()
-
-                VStack(spacing: 10) {
-                    searchAndFilterHeader
+            VStack(spacing: 10) {
+                searchAndFilterHeader
 
                     if appState.exploreUiState.query.isEmpty && activeFilterCount == 0 {
                         trendingKeywordsRow
@@ -88,7 +85,7 @@ struct ExploreScreen: View {
                                     .padding(.vertical, 16)
                             }
                         }
-                        Spacer().frame(height: 20)
+                        Spacer().frame(height: 10)
                     }
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 10)
@@ -99,10 +96,11 @@ struct ExploreScreen: View {
                                 }
                             }
                     )
-                }
-                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isSearchFocused)
-                .animation(.easeInOut(duration: 0.2), value: appState.exploreUiState.isLoading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CinemaPalette.black.ignoresSafeArea())
+            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isSearchFocused)
+            .animation(.easeInOut(duration: 0.2), value: appState.exploreUiState.isLoading)
             .navigationBarHidden(true)
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
